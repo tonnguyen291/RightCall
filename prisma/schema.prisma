@@ -1,0 +1,244 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String         @id @default(uuid())
+  email          String         @unique
+  name           String
+  role           String         // e.g., DISPATCHER, FLEET_OWNER, SAFETY_MANAGER, ADMIN
+  fleetId        String?
+  fleet          Fleet?         @relation(fields: [fleetId], references: [id])
+  interventions  Intervention[] // Interventions created by this user
+  auditLogs      AuditLog[]     @relation("UserAuditLogs")
+
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+}
+
+model Fleet {
+  id             String         @id @default(uuid())
+  name           String
+  users          User[]
+  drivers        Driver[]
+  vehicles       Vehicle[]
+
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+}
+
+model Driver {
+  id             String         @id @default(uuid())
+  name           String
+  phone          String?
+  status         String         @default("ACTIVE") // ACTIVE, ON_LEAVE, TERMINATED
+  fleetId        String
+  fleet          Fleet          @relation(fields: [fleetId], references: [id])
+  
+  vehicles       Vehicle[]      @relation("DriverVehicles")
+  trips          Trip[]
+  scores         DriverScore[]
+  alerts         Alert[]
+  interventions  Intervention[]
+  matchRecs      MatchRecommendation[]
+
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+}
+
+model Vehicle {
+  id             String         @id @default(uuid())
+  truckId        String         @unique 
+  make           String?
+  model          String?
+  year           Int?
+  fleetId        String
+  fleet          Fleet          @relation(fields: [fleetId], references: [id])
+  
+  driverId       String?
+  driver         Driver?        @relation("DriverVehicles", fields: [driverId], references: [id])
+
+  telemetry      TelemetryEvent[]
+  trips          Trip[]
+
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+}
+
+model Trip {
+  id             String         @id @default(uuid())
+  status         String         // PLANNED, IN_PROGRESS, COMPLETED, CANCELLED
+  startLocation  String?
+  endLocation    String?
+  driverId       String
+  driver         Driver         @relation(fields: [driverId], references: [id])
+  vehicleId      String
+  vehicle        Vehicle        @relation(fields: [vehicleId], references: [id])
+  
+  loadId         String?
+  load           Load?          @relation(fields: [loadId], references: [id])
+
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+}
+
+model TelemetryEvent {
+  id                String    @id @default(uuid())
+  vehicleId         String
+  vehicle           Vehicle   @relation(fields: [vehicleId], references: [id])
+  
+  // ELD / Telematics data
+  speedMph          Float?
+  gpsLat            Float?
+  gpsLon            Float?
+  heading           Float?
+  engineState       String?
+  dutyStatus        String?
+  hosRemaining      Int?      // in minutes
+  harshBrakeEvent   Boolean   @default(false)
+  accelerationEvent Boolean   @default(false)
+  idleStatus        Boolean   @default(false)
+  odometer          Float?
+  fuelLevel         Float?
+  seatbeltStatus    Boolean?
+  
+  // Phone/Driver App telemetry
+  accelerometerX    Float?
+  accelerometerY    Float?
+  accelerometerZ    Float?
+  screenOn          Boolean?
+  unlockCount       Int?
+  distractionEvent  Boolean   @default(false)
+  batteryLevel      Float?
+
+  timestamp         DateTime  @default(now())
+  
+  @@index([vehicleId, timestamp])
+}
+
+model FeatureSnapshot {
+  id                   String   @id @default(uuid())
+  driverId             String
+  fleetId              String
+  harshBrakesPer100Mi  Float
+  speedVariance        Float
+  avgSpeed             Float
+  idleTimeMin          Int
+  distractionCount     Int
+  fatigueProxyScore    Float
+
+  timestamp            DateTime @default(now())
+  
+  @@index([driverId, timestamp])
+}
+
+model RiskAssessment {
+  id          String   @id @default(uuid())
+  driverId    String
+  score       Int      // 0-100
+  confidence  Int      // 0-100
+  tier        String   // SAFE, MONITOR, ALERT, CRITICAL
+  reasons     String   // JSON array of strings
+  timestamp   DateTime @default(now())
+}
+
+model Alert {
+  id             String         @id @default(uuid())
+  driverId       String
+  driver         Driver         @relation(fields: [driverId], references: [id])
+  tier           String         // MONITOR, ALERT, CRITICAL
+  score          Int
+  triggerReason  String
+  status         String         @default("UNRESOLVED") // UNRESOLVED, SNOOZED, RESOLVED
+  
+  intervention   Intervention?
+
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+}
+
+model Intervention {
+  id             String    @id @default(uuid())
+  alertId        String    @unique
+  alert          Alert     @relation(fields: [alertId], references: [id])
+  driverId       String
+  driver         Driver    @relation(fields: [driverId], references: [id])
+  dispatcherId   String
+  dispatcher     User      @relation(fields: [dispatcherId], references: [id])
+  
+  actionTaken    String    // CALL_MADE, MESSAGE_SENT, IGNORED
+  outcomeCode    String?   // IMPROVED, DISPUTED, NO_ANSWER, NOT_REQUIRED
+  notes          String?
+  slaMet         Boolean   @default(true)
+
+  createdAt      DateTime  @default(now())
+}
+
+model DriverScore {
+  id              String   @id @default(uuid())
+  driverId        String
+  driver          Driver   @relation(fields: [driverId], references: [id])
+  safety          Float
+  reliability     Float
+  coachability    Float
+  efficiency      Float
+  composite       Int      // 0-100
+
+  date            DateTime @default(now())
+}
+
+model Load {
+  id                  String   @id @default(uuid())
+  pickupLocation      String
+  deliveryLocation    String
+  pickupTime          DateTime
+  deliveryDeadline    DateTime
+  revenue             Float    @default(0.0)
+  urgency             String   @default("NORMAL") // LOW, NORMAL, HIGH
+  equipmentType       String?  // DRY_VAN, REEFER, FLATBED
+  status              String   @default("AVAILABLE")
+
+  trips               Trip[]
+  recommendations     MatchRecommendation[]
+
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+model MatchRecommendation {
+  id              String   @id @default(uuid())
+  loadId          String
+  load            Load     @relation(fields: [loadId], references: [id])
+  driverId        String
+  driver          Driver   @relation(fields: [driverId], references: [id])
+  
+  matchScore      Int      // 0-100
+  deadheadMiles   Float
+  safetyScore     Int
+  reliability     Float
+  hosFit          Boolean
+  fatigueFit      Boolean
+  reason          String
+
+  createdAt       DateTime @default(now())
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String?
+  user        User?    @relation("UserAuditLogs", fields: [userId], references: [id])
+  action      String
+  entityId    String?
+  entityType  String?
+  details     String?  // JSON string of changes
+
+  timestamp   DateTime @default(now())
+}
